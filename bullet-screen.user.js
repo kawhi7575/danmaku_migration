@@ -1,0 +1,778 @@
+// ==UserScript==
+// @name         Bilibili Danmaku Migrator for Yinhuadm
+// @namespace    http://tampermonkey.net/
+// @version      0.1
+// @description  Migrate Bilibili danmaku to Yinhuadm
+// @author       You
+// @match        https://player.mcue.cc/yinhua/*
+// @grant        GM_xmlhttpRequest
+// @grant        GM_addStyle
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @connect      api.bilibili.com
+// @connect      comment.bilibili.com
+// ==/UserScript==
+
+(function() {
+    'use strict';
+
+    // UI Constants
+    const UI_ID = 'bili-danmaku-overlay';
+    
+    // Inject Styles
+    GM_addStyle(`
+        #${UI_ID} {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 9999;
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 10px;
+            border-radius: 8px;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+            max-width: 300px;
+        }
+        #${UI_ID} .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            font-weight: bold;
+            cursor: move;
+        }
+        #${UI_ID} input {
+            width: 100%;
+            padding: 5px;
+            margin-bottom: 5px;
+            background: #333;
+            border: 1px solid #555;
+            color: white;
+            border-radius: 4px;
+        }
+        #${UI_ID} button {
+            background: #00a1d6;
+            color: white;
+            border: none;
+            padding: 5px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            width: 100%;
+            margin-top: 5px;
+        }
+        #${UI_ID} button:hover {
+            background: #00b5e5;
+        }
+        #${UI_ID} .status {
+            font-size: 12px;
+            color: #aaa;
+            margin-top: 5px;
+        }
+        #${UI_ID} .result-list {
+            max-height: 150px;
+            overflow-y: auto;
+            margin-top: 5px;
+            border-top: 1px solid #555;
+        }
+        #${UI_ID} .result-item {
+            padding: 5px;
+            border-bottom: 1px solid #444;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        #${UI_ID} .result-item:hover {
+            background: #444;
+        }
+        #${UI_ID} .offset-controls {
+            display: flex;
+            gap: 5px;
+            margin-top: 5px;
+        }
+        .danmaku-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 2147483647;
+            overflow: hidden;
+        }
+        .danmaku-item {
+            position: absolute;
+            white-space: nowrap;
+            color: white;
+            text-shadow: 1px 1px 2px black, 0 0 1px black;
+            font-weight: bold;
+            font-size: 24px;
+            font-family: SimHei, "Microsoft YaHei", Arial, sans-serif;
+            transform: translateX(0);
+            will-change: transform;
+        }
+    `);
+
+    // Create UI
+    /**
+     * 创建并注入控制面板 UI
+     * 包含搜索框、结果列表和时间偏移控制按钮
+     */
+    function createUI() {
+        const container = document.createElement('div');
+        container.id = UI_ID;
+        container.innerHTML = `
+            <div class="header">
+                <span>B站弹幕助手</span>
+                <span style="cursor:pointer" onclick="this.parentElement.parentElement.style.display='none'">[x]</span>
+            </div>
+            <div>
+                <input type="text" id="bili-search-input" placeholder="输入番剧名或BVID...">
+                <button id="bili-search-btn">搜索 B站</button>
+            </div>
+            <div id="bili-search-results" class="result-list"></div>
+            <div class="offset-controls">
+                <button id="offset-minus">-1s</button>
+                <input type="number" id="offset-val" value="0" style="width: 50px; text-align: center;">
+                <button id="offset-plus">+1s</button>
+            </div>
+            <div class="status" id="bili-status">等待操作...</div>
+        `;
+        document.body.appendChild(container);
+
+        // Basic Event Listeners
+        document.getElementById('bili-search-btn').addEventListener('click', handleSearch);
+        document.getElementById('offset-minus').addEventListener('click', () => adjustOffset(-1));
+        document.getElementById('offset-plus').addEventListener('click', () => adjustOffset(1));
+    }
+
+    /**
+     * 调整弹幕时间偏移量
+     * @param {number} delta - 偏移增量（秒），正数表示弹幕延后，负数表示提前
+     */
+    function adjustOffset(delta) {
+        const input = document.getElementById('offset-val');
+        const newVal = parseFloat(input.value) + delta;
+        input.value = newVal;
+        
+        if (window.danmakuEngine) {
+            window.danmakuEngine.setOffset(newVal);
+            updateStatus(`时间偏移已更新: ${newVal}s`);
+            // Force re-seek to apply immediate effect
+            window.danmakuEngine.seek();
+        }
+    }
+
+    /**
+     * 更新 UI 面板底部的状态文字
+     * @param {string} msg - 要显示的消息
+     */
+    function updateStatus(msg) {
+        document.getElementById('bili-status').textContent = msg;
+    }
+
+    // --- Danmaku Parser & Loader ---
+    const DanmakuParser = {
+        /**
+         * 解析 Bilibili XML 弹幕格式
+         * @param {string} xmlText - 原始 XML 字符串
+         * @returns {Array} 解析后的弹幕对象数组，按时间排序
+         */
+        parseXML: function(xmlText) {
+            const parser = new DOMParser();
+            const xmlDoc = parser.parseFromString(xmlText, "text/xml");
+            const dNodes = xmlDoc.getElementsByTagName('d');
+            const danmakuList = [];
+
+            for (let i = 0; i < dNodes.length; i++) {
+                const node = dNodes[i];
+                const pAttr = node.getAttribute('p');
+                if (!pAttr) continue;
+
+                const attrs = pAttr.split(',');
+                // Format: time, type, size, color, date, pool, senderId, rowId
+                // Example: 25.12345,1,25,16777215,13123123,0,abcde,12345
+                
+                danmakuList.push({
+                    time: parseFloat(attrs[0]),
+                    type: parseInt(attrs[1]),
+                    size: parseInt(attrs[2]),
+                    color: parseInt(attrs[3]),
+                    text: node.textContent,
+                    date: parseInt(attrs[4])
+                });
+            }
+
+            // Sort by time
+            danmakuList.sort((a, b) => a.time - b.time);
+            return danmakuList;
+        }
+    };
+
+    const BiliApi = {
+        search: function(keyword) {
+            return new Promise((resolve, reject) => {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    // search_type=media_bangumi 是番剧搜索
+                    url: `https://api.bilibili.com/x/web-interface/search/type?keyword=${encodeURIComponent(keyword)}&search_type=media_bangumi`,
+                    onload: (res) => {
+                        try {
+                            const data = JSON.parse(res.responseText);
+                            if (data.code === 0) {
+                                // 番剧搜索返回的结构可能不同，通常在 data.data.result 或 data.data
+                                // media_bangumi 类型通常返回 result 数组
+                                resolve(data.data.result);
+                            } else {
+                                reject('API Error: ' + data.message);
+                            }
+                        } catch (e) {
+                            reject('Parse Error');
+                        }
+                    },
+                    onerror: reject
+                });
+            });
+        },
+
+        getVideoDetails: function(bvid) {
+            return new Promise((resolve, reject) => {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url: `https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`,
+                    onload: (res) => {
+                        try {
+                            const data = JSON.parse(res.responseText);
+                            if (data.code === 0) {
+                                resolve(data.data);
+                            } else {
+                                reject('API Error: ' + data.message);
+                            }
+                        } catch (e) {
+                            reject('Parse Error');
+                        }
+                    },
+                    onerror: reject
+                });
+            });
+        },
+
+        getEpisodesDetails: function(ep_id) {
+            return new Promise((resolve, reject) => {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    // 使用 ep_id 获取番剧详情，其中包含所有分集的信息
+                    url: `https://api.bilibili.com/pgc/view/web/season?ep_id=${ep_id}`,
+                    onload: (res) => {
+                        try {
+                            const data = JSON.parse(res.responseText);
+                            if (data.code === 0) {
+                                resolve(data.result);
+                            } else {
+                                reject('API Error: ' + data.message);
+                            }
+                        } catch (e) {
+                            reject('Parse Error');
+                        }
+                    },
+                    onerror: reject
+                });
+            });
+        },
+
+        // 从episodes中提取单集episode的信息
+        extractEpisodeInfo: function(episodes, ep_number) {
+            const episode = episodes.find(e => e.title == ep_number);
+            if (episode) {
+                return {
+                    title: episode.title,
+                    bid: episode.bid,
+                    cid: episode.cid,
+                    long_title: episode.long_title,
+                };
+            }
+            return null;
+        },
+
+        getEpisodeDetails: function(ep_id, ep_number) {
+            return new Promise((resolve, reject) => {
+                this.getEpisodesDetails(ep_id).then(episodes_data => {
+                    const episode = this.extractEpisodeInfo(episodes_data.episodes, ep_number);
+                    if (episode) {
+                        resolve(episode);
+                    } else {
+                        reject('Episode not found');
+                    }
+                }).catch(reject);
+            });
+        },
+
+        getDanmaku: function(cid) {
+            return new Promise((resolve, reject) => {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url: `https://api.bilibili.com/x/v1/dm/list.so?oid=${cid}`,
+                    overrideMimeType: "text/xml; charset=utf-8", 
+                    headers: {
+                        "Referer": "https://www.bilibili.com/", // 模拟从B站页面发出的请求
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.88 Safari/537.36" // 模拟浏览器User-Agent
+                    },
+                    onload: (res) => {
+                        try {
+                            // 简单的 XML 检查
+                            if (res.responseText && (res.responseText.includes('<d p=') || res.responseText.includes('<?xml'))) {
+                                // 注意：这里返回原始 XML 字符串，由 Parser 模块处理
+                                resolve(res.responseText);
+                            } else {
+                                console.log(`Invalid XML response, Raw XML Response: ${res.responseText}`);
+                                reject('Invalid XML response');
+                            }
+                        } catch (e) {
+                            reject('Parse Error: ' + e);
+                        }
+                    },
+                    onerror: reject
+                });
+            });
+        }
+    };
+
+    // --- Danmaku Engine ---
+    /**
+     * 弹幕渲染引擎
+     * 负责在 Video 上方创建 Canvas 并绘制滚动弹幕
+     */
+    class DanmakuEngine {
+        constructor(videoElement) {
+            this.video = videoElement || document.querySelector('video');
+            this.container = null;
+            this.canvas = null;
+            this.ctx = null;
+            this.danmakuList = []; // Full list sorted by time
+            this.activeDanmaku = []; // Currently visible
+            this.cursor = 0; // Index in danmakuList
+            this.rafId = null;
+            this.isPlaying = false;
+            this.offset = 0; // Time offset in seconds
+            this.stageWidth = 0; // Logic width (CSS pixels)
+            this.stageHeight = 0; // Logic height (CSS pixels)
+            
+            // Configuration
+            this.config = {
+                fontSize: 24,
+                fontFamily: 'SimHei, Arial, sans-serif',
+                opacity: 1.0,
+                speedScale: 0.5,
+                trackHeight: 30
+            };
+
+            if (this.video) {
+                this.init();
+            } else {
+                console.warn("[DanmakuEngine] No video element found during initialization.");
+            }
+        }
+
+        /**
+         * 初始化引擎：创建 DOM 结构并绑定事件
+         */
+        init() {
+            if (!this.video) return;
+
+            console.log("[DanmakuEngine] Initializing for video:", this.video);
+
+            // Ensure video parent is positioned so we can absolute position the container
+            const videoStyle = window.getComputedStyle(this.video);
+            const parentStyle = window.getComputedStyle(this.video.parentElement);
+            
+            if (parentStyle.position === 'static') {
+                this.video.parentElement.style.position = 'relative';
+            }
+
+            // Create Canvas Overlay
+            this.container = document.createElement('div');
+            this.container.className = 'danmaku-container';
+            this.container.style.position = 'absolute';
+            this.container.style.pointerEvents = 'none'; // Let clicks pass through
+            this.container.style.zIndex = '100000'; // High z-index
+            this.container.style.overflow = 'hidden';
+            
+            this.canvas = document.createElement('canvas');
+            this.canvas.style.width = '100%';
+            this.canvas.style.height = '100%';
+            this.canvas.style.display = 'block';
+            
+            this.container.appendChild(this.canvas);
+            
+            // Insert after video (as a sibling) to overlay it
+            // Ideally, we want the container to cover the video exactly.
+            // If the video is just one element in a flow, wrapping it might be better, 
+            // but that breaks site layout often.
+            // Here we append to parent and use absolute positioning matching the video.
+            this.video.parentElement.appendChild(this.container);
+
+            this.ctx = this.canvas.getContext('2d');
+            this.resize();
+
+            // Resize observer
+            window.addEventListener('resize', () => this.resize());
+            // Also observe video resize
+            if (window.ResizeObserver) {
+                const ro = new ResizeObserver(() => this.resize());
+                ro.observe(this.video);
+            }
+            
+            // Bind video events
+            this.video.addEventListener('play', () => this.start());
+            this.video.addEventListener('pause', () => this.stop());
+            this.video.addEventListener('seeking', () => this.seek());
+            this.video.addEventListener('ended', () => this.stop());
+        }
+
+        /**
+         * 处理窗口大小变化，调整 Canvas 尺寸以匹配 Video
+         */
+        resize() {
+            if (!this.video || !this.container) return;
+
+            // We need to match the video's display size and position relative to its offset parent
+            // But since we appended container to video.parentElement, 
+            // we effectively need to match video's offsetTop/Left and offsetWidth/Height
+            
+            this.container.style.top = this.video.offsetTop + 'px';
+            this.container.style.left = this.video.offsetLeft + 'px';
+            this.container.style.width = this.video.offsetWidth + 'px';
+            this.container.style.height = this.video.offsetHeight + 'px';
+
+            // Canvas resolution should match display size for sharpness
+            // Handle High DPI (Retina) displays
+            const dpr = window.devicePixelRatio || 1;
+            const rect = this.video.getBoundingClientRect();
+            
+            this.stageWidth = rect.width;
+            this.stageHeight = rect.height;
+            
+            this.canvas.width = this.stageWidth * dpr;
+            this.canvas.height = this.stageHeight * dpr;
+            
+            // Scale context to ensure drawing operations use CSS pixels
+            this.ctx.scale(dpr, dpr);
+        }
+
+        /**
+         * 设置弹幕数据并重置播放状态
+         * @param {Array} data - 弹幕数据列表
+         */
+        setData(data) {
+            this.danmakuList = data.sort((a, b) => a.time - b.time);
+            this.cursor = 0;
+            this.activeDanmaku = [];
+            this.seek();
+            console.log(`[DanmakuEngine] Loaded ${data.length} danmaku items.`);
+        }
+
+        /**
+         * 设置全局时间偏移
+         * @param {number} seconds - 偏移秒数
+         */
+        setOffset(seconds) {
+            this.offset = seconds;
+        }
+
+        /**
+         * 开始渲染循环
+         */
+        start() {
+            if (this.isPlaying) return;
+            this.isPlaying = true;
+            this.render();
+        }
+
+        /**
+         * 停止渲染循环
+         */
+        stop() {
+            this.isPlaying = false;
+            if (this.rafId) {
+                cancelAnimationFrame(this.rafId);
+                this.rafId = null;
+            }
+        }
+
+        /**
+         * 响应视频跳转 (Seek)
+         * 重置弹幕游标 (cursor) 到当前时间点
+         */
+        seek() {
+            if (!this.video) return;
+            // Reset cursor based on current time
+            const currentTime = this.video.currentTime + this.offset;
+            this.activeDanmaku = []; // Clear current
+            
+            // Binary search or simple linear scan for new cursor
+            this.cursor = 0;
+            while (this.cursor < this.danmakuList.length && this.danmakuList[this.cursor].time < currentTime) {
+                this.cursor++;
+            }
+        }
+
+        /**
+         * 核心渲染帧 (被 requestAnimationFrame 调用)
+         * 负责清除画布、计算弹幕位置、绘制文本
+         */
+        render() {
+            if (!this.isPlaying || !this.ctx) return;
+
+            // Clear canvas using logic dimensions (since we scaled the context)
+            this.ctx.clearRect(0, 0, this.stageWidth, this.stageHeight);
+            
+            const currentTime = this.video.currentTime + this.offset;
+            const width = this.stageWidth;
+            const height = this.stageHeight;
+            
+            // Add new danmaku
+            while (this.cursor < this.danmakuList.length) {
+                const dm = this.danmakuList[this.cursor];
+                // Check if it's time to show this danmaku
+                // We add a small buffer (0.1s) to catch danmaku that should appear in this frame
+                if (dm.time > currentTime) break; 
+                
+                // Only add if it's not too old (e.g., > 2 seconds ago), to prevent flooding after seek/lag
+                if (currentTime - dm.time < 2.0) {
+                    // Initialize position and properties
+                    const measure = this.ctx.measureText(dm.text);
+                    const dmObj = {
+                        ...dm,
+                        x: width,
+                        y: Math.floor((Math.random() * (height - 40)) + 20), // Random Y, integer
+                        width: measure.width,
+                        speed: (width + measure.width) / 500 * this.config.speedScale * (1 + Math.random() * 0.5) // Randomize speed slightly
+                    };
+                    this.activeDanmaku.push(dmObj);
+                }
+                
+                this.cursor++;
+            }
+
+            // Update and Draw
+            this.ctx.font = `bold ${this.config.fontSize}px ${this.config.fontFamily}`;
+            this.ctx.textBaseline = 'top';
+            this.ctx.shadowColor = 'rgba(0,0,0,0.5)';
+            this.ctx.shadowBlur = 2;
+            
+            for (let i = this.activeDanmaku.length - 1; i >= 0; i--) {
+                const dm = this.activeDanmaku[i];
+                
+                // Move
+                dm.x -= dm.speed * 2; // Speed multiplier (frame based)
+                
+                // Draw with integer coordinates to avoid sub-pixel blurring
+                const drawX = Math.floor(dm.x);
+                const drawY = Math.floor(dm.y);
+                
+                this.ctx.fillStyle = '#' + (dm.color || 16777215).toString(16).padStart(6, '0');
+                // Stroke for better visibility
+                this.ctx.strokeStyle = 'black';
+                this.ctx.lineWidth = 1.5;
+                this.ctx.strokeText(dm.text, drawX, drawY);
+                this.ctx.fillText(dm.text, drawX, drawY);
+
+                // Remove if off screen
+                if (dm.x + dm.width < 0) {
+                    this.activeDanmaku.splice(i, 1);
+                }
+            }
+
+            this.rafId = requestAnimationFrame(() => this.render());
+        }
+    }
+
+    // --- UI Interaction Logic ---
+    /**
+     * 处理搜索按钮点击事件
+     */
+    async function handleSearch() {
+        const query = document.getElementById('bili-search-input').value;
+        if (!query) return;
+        
+        updateStatus(`正在搜索番剧: ${query}...`);
+        const listContainer = document.getElementById('bili-search-results');
+        listContainer.innerHTML = '';
+
+        try {
+            const results = await BiliApi.search(query);
+            if (!results || results.length === 0) {
+                updateStatus('未找到番剧结果');
+                return;
+            }
+
+            updateStatus(`找到 ${results.length} 个番剧`);
+            
+            results.slice(0, 10).forEach(item => { // Limit to 10
+                const div = document.createElement('div');
+                div.className = 'result-item';
+                // Remove HTML tags from title
+                const title = item.title.replace(/<[^>]*>/g, '');
+                // 修正：番剧搜索结果通常没有 bvid，而是有 season_id 或 url
+                // 我们使用 season_id 作为唯一标识，或存储整个 item
+                // 显示标题和 season_type_name
+                div.textContent = `[${item.season_type_name}] ${title}`;
+                // 传递整个 item 对象给 selectVideo
+                div.onclick = () => selectBangumi(item);
+                listContainer.appendChild(div);
+            });
+
+        } catch (e) {
+            updateStatus('搜索失败: ' + e);
+            console.error(e);
+        }
+    }
+
+    /**
+     * 处理番剧选择事件，显示分集列表
+     * @param {Object} bangumiItem - 选中的番剧对象
+     */
+    function selectBangumi(bangumiItem) {
+        const title = bangumiItem.title.replace(/<[^>]*>/g, '');
+        updateStatus(`已选择: ${title}`);
+        
+        const listContainer = document.getElementById('bili-search-results');
+        listContainer.innerHTML = `<div style="padding:5px;background:#222;font-weight:bold">${title}</div>`;
+        
+        // 创建分集选择器
+        const epInputContainer = document.createElement('div');
+        epInputContainer.style.marginTop = '10px';
+        epInputContainer.innerHTML = `
+            <input type="text" id="bili-ep-input" placeholder="输入集数 (如 1)" style="width: 80px; padding: 5px; background: #333; color: #fff; border: 1px solid #555; border-radius: 3px;">
+            <button id="bili-ep-btn" style="padding: 5px 10px; cursor: pointer; background: #00a1d6; color: white; border: none; border-radius: 3px;">获取弹幕</button>
+        `;
+        listContainer.appendChild(epInputContainer);
+        
+        // 如果有第一集的信息，保存 ep_id 用于后续查询整个季度的信息
+        let epId = null;
+        if (bangumiItem.eps && bangumiItem.eps.length > 0) {
+            // 通常使用第一集的 ep_id 来获取整个季度的信息
+             epId = bangumiItem.eps[0].id;
+             updateStatus(`准备就绪，请输入集数。参考 ID: ${epId}`);
+        } else {
+             updateStatus('警告：搜索结果中未包含 EP 信息，可能无法获取详情');
+        }
+
+        document.getElementById('bili-ep-btn').onclick = async () => {
+            const epNum = document.getElementById('bili-ep-input').value;
+            if (!epNum) {
+                updateStatus('请输入集数');
+                return;
+            }
+            if (!epId) {
+                updateStatus('无法获取 EP ID，无法查询详情');
+                return;
+            }
+            
+            await fetchBangumiEpCid(epId, epNum);
+        };
+    }
+
+    /**
+     * 获取番剧分集的 CID 并加载弹幕
+     * @param {number} baseEpId - 用于查询的基准 EP ID (通常是第一集)
+     * @param {string} epNumber - 目标集数
+     */
+    async function fetchBangumiEpCid(baseEpId, epNumber) {
+        updateStatus(`正在获取第 ${epNumber} 集详情 (Base EP: ${baseEpId})...`);
+        try {
+            // 使用更新后的 BiliApi.getEpisodeDetails
+            const episode = await BiliApi.getEpisodeDetails(baseEpId, epNumber);
+            
+            updateStatus(`获取成功: ${episode.long_title} (CID: ${episode.cid})`);
+            
+            // 记录 BVID (如果有)
+            if (episode.bvid) {
+                console.log(`BVID: ${episode.bvid}`);
+            }
+
+            // 加载弹幕
+            loadDanmaku(episode.cid);
+
+        } catch (e) {
+            updateStatus('获取分集失败: ' + e);
+            console.error(e);
+        }
+    }
+    
+
+    /**
+     * 处理视频选择事件，触发详情获取
+     * @param {string} bvid - 选中的视频 BVID
+     * @param {string} title - 视频标题
+     */
+    async function selectVideo(bvid, title) {
+        updateStatus(`正在获取详情: ${title}...`);
+        try {
+            const data = await BiliApi.getVideoDetails(bvid);
+            showEpisodeSelector(data);
+        } catch (e) {
+            updateStatus('获取详情失败: ' + e);
+        }
+    }
+
+    /**
+     * 显示分集选择列表
+     * @param {Object} videoData - 视频详情数据
+     */
+    function showEpisodeSelector(videoData) {
+        const listContainer = document.getElementById('bili-search-results');
+        listContainer.innerHTML = `<div style="padding:5px;background:#222;font-weight:bold">${videoData.title}</div>`;
+        
+        updateStatus(`请选择分集 (共${videoData.pages.length}集)`);
+
+        videoData.pages.forEach(page => {
+            const div = document.createElement('div');
+            div.className = 'result-item';
+            div.textContent = `P${page.page} - ${page.part}`;
+            div.onclick = () => loadDanmaku(page.cid, videoData.bvid);
+            listContainer.appendChild(div);
+        });
+    }
+
+    /**
+     * 加载并启动指定分集的弹幕
+     * @param {number} cid - 弹幕 ID
+     * @param {string} bvid - 来源视频 ID
+     */
+    async function loadDanmaku(cid, bvid) {
+        console.log(`Loading danmaku for CID: ${cid}, BVID: ${bvid}`);
+        updateStatus(`准备加载弹幕 (CID: ${cid})...`);
+        try {
+            const danmakuXml = await BiliApi.getDanmaku(cid);
+            const danmakuList = DanmakuParser.parseXML(danmakuXml);
+            updateStatus(`加载成功: ${danmakuList.length} 条弹幕`);
+            console.log(`danmakuList: ${danmakuList}`);
+            
+            // Initialize Engine
+            if (!window.danmakuEngine) {
+                window.danmakuEngine = new DanmakuEngine();
+            }
+            window.danmakuEngine.setData(danmakuList);
+            window.danmakuEngine.start();
+            
+        } catch (e) {
+            updateStatus('弹幕加载失败: ' + e);
+            console.error(e);
+        }
+    }
+
+    // Initialize
+    window.addEventListener('load', () => {
+        setTimeout(createUI, 1000); 
+
+        // Auto-detect video element if not found initially
+        const observer = new MutationObserver(() => {
+            if (!window.danmakuEngine && document.querySelector('video')) {
+                // Video appeared, we can init engine lazily or just wait for user action
+                console.log("Video element detected.");
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    });
+
+})();
