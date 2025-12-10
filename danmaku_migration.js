@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         Bilibili Danmaku Migrator for Yinhuadm
+// @name         Bilibili Danmaku Migrator for Yinhuadm(B站弹幕迁移工具)
 // @namespace    http://tampermonkey.net/
 // @version      0.1
-// @description  Migrate Bilibili danmaku to Yinhuadm
-// @author       You
+// @description  迁移b站番剧弹幕,并显示到Yinhuadm
+// @author       Kawhi
 // @match        https://player.mcue.cc/yinhua/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
@@ -11,6 +11,7 @@
 // @grant        GM_getValue
 // @connect      api.bilibili.com
 // @connect      comment.bilibili.com
+// @license      MIT
 // ==/UserScript==
 
 (function() {
