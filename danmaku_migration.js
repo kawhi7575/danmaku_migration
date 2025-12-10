@@ -617,7 +617,100 @@
         }
     };
 
-    // --- Danmaku Engine ---
+    /**
+     * 更新 UI 面板底部的状态文字
+     * @param {string} msg - 要显示的消息
+     */
+    function updateStatus(msg) {
+        document.getElementById('bili-status').textContent = msg;
+    }
+
+    // --- UI Interaction Logic ---
+    /**
+     * 处理搜索按钮点击事件
+     */
+    async function handleSearch() {
+        const query = document.getElementById('bili-search-input').value;
+        if (!query) return;
+        
+        updateStatus(`正在搜索番剧: ${query}...`);
+        const listContainer = document.getElementById('bili-search-results');
+        listContainer.innerHTML = '';
+
+        try {
+            const results = await BiliApi.search(query);
+            if (!results || results.length === 0) {
+                updateStatus('未找到番剧结果');
+                return;
+            }
+
+            updateStatus(`找到 ${results.length} 个番剧`);
+            
+            results.slice(0, 10).forEach(item => { // Limit to 10
+                const div = document.createElement('div');
+                div.className = 'result-item';
+                // Remove HTML tags from title
+                const title = item.title.replace(/<[^>]*>/g, '');
+                // 修正：番剧搜索结果通常没有 bvid，而是有 season_id 或 url
+                // 我们使用 season_id 作为唯一标识，或存储整个 item
+                // 显示标题和 season_type_name
+                div.textContent = `[${item.season_type_name}] ${title}`;
+                // 传递整个 item 对象给 selectVideo
+                div.onclick = () => selectBangumi(item);
+                listContainer.appendChild(div);
+            });
+
+        } catch (e) {
+            updateStatus('搜索失败: ' + e);
+            console.error(e);
+        }
+    }
+
+    /**
+     * 处理番剧选择事件，显示分集列表
+     * @param {Object} bangumiItem - 选中的番剧对象
+     */
+    function selectBangumi(bangumiItem) {
+        const title = bangumiItem.title.replace(/<[^>]*>/g, '');
+        updateStatus(`已选择: ${title}`);
+        
+        const listContainer = document.getElementById('bili-search-results');
+        listContainer.innerHTML = `<div style="padding:5px;background:#222;font-weight:bold">${title}</div>`;
+        
+        // 创建分集选择器
+        const epInputContainer = document.createElement('div');
+        epInputContainer.style.marginTop = '10px';
+        epInputContainer.innerHTML = `
+            <input type="text" id="bili-ep-input" placeholder="输入集数 (如 1)" style="width: 80px; padding: 5px; background: #333; color: #fff; border: 1px solid #555; border-radius: 3px;">
+            <button id="bili-ep-btn" style="padding: 5px 10px; cursor: pointer; background: #00a1d6; color: white; border: none; border-radius: 3px;">获取弹幕</button>
+        `;
+        listContainer.appendChild(epInputContainer);
+        
+        // 如果有第一集的信息，保存 ep_id 用于后续查询整个季度的信息
+        let epId = null;
+        if (bangumiItem.eps && bangumiItem.eps.length > 0) {
+            // 通常使用第一集的 ep_id 来获取整个季度的信息
+             epId = bangumiItem.eps[0].id;
+             updateStatus(`准备就绪，请输入集数。参考 ID: ${epId}`);
+        } else {
+             updateStatus('警告：搜索结果中未包含 EP 信息，可能无法获取详情');
+        }
+
+        document.getElementById('bili-ep-btn').onclick = async () => {
+            const epNum = document.getElementById('bili-ep-input').value;
+            if (!epNum) {
+                updateStatus('请输入集数');
+                return;
+            }
+            if (!epId) {
+                updateStatus('无法获取 EP ID，无法查询详情');
+                return;
+            }
+            
+            await fetchBangumiEpCid(epId, epNum);
+        };
+    }
+
     /**
      * 弹幕渲染引擎
      * 负责在 Video 上方创建 Canvas 并绘制滚动弹幕
@@ -1069,91 +1162,88 @@
         }
     }
 
-    // --- UI Interaction Logic ---
-    /**
-     * 处理搜索按钮点击事件
-     */
-    async function handleSearch() {
-        const query = document.getElementById('bili-search-input').value;
-        if (!query) return;
-        
-        updateStatus(`正在搜索番剧: ${query}...`);
-        const listContainer = document.getElementById('bili-search-results');
-        listContainer.innerHTML = '';
-
-        try {
-            const results = await BiliApi.search(query);
-            if (!results || results.length === 0) {
-                updateStatus('未找到番剧结果');
-                return;
+    // --- Storage Helper ---
+    const DanmakuStorage = {
+        /**
+         * 存储弹幕数据到 GM_setValue，带过期时间
+         * @param {number} cid - 弹幕 ID
+         * @param {Array} data - 弹幕数据列表
+         * @param {number} ttlMinutes - 过期时间（分钟），默认 120 分钟
+         */
+        save: function(cid, data, ttlMinutes = 120) {
+            try {
+                const now = Date.now();
+                const expiry = now + ttlMinutes * 60 * 1000;
+                const storageKey = `dm_cache_${cid}`;
+                const payload = {
+                    expiry: expiry,
+                    data: data
+                };
+                // GM_setValue 可能会受限于存储空间，对于大量弹幕可能需要压缩或限制数量
+                // 这里假设存储空间足够，或者未来可以切换到 IndexedDB
+                GM_setValue(storageKey, JSON.stringify(payload));
+                console.log(`[DanmakuStorage] Saved cache for CID ${cid}, expires in ${ttlMinutes}m`);
+                
+                // 清理过期数据
+                this.cleanup();
+            } catch (e) {
+                console.error("[DanmakuStorage] Save failed:", e);
             }
+        },
 
-            updateStatus(`找到 ${results.length} 个番剧`);
-            
-            results.slice(0, 10).forEach(item => { // Limit to 10
-                const div = document.createElement('div');
-                div.className = 'result-item';
-                // Remove HTML tags from title
-                const title = item.title.replace(/<[^>]*>/g, '');
-                // 修正：番剧搜索结果通常没有 bvid，而是有 season_id 或 url
-                // 我们使用 season_id 作为唯一标识，或存储整个 item
-                // 显示标题和 season_type_name
-                div.textContent = `[${item.season_type_name}] ${title}`;
-                // 传递整个 item 对象给 selectVideo
-                div.onclick = () => selectBangumi(item);
-                listContainer.appendChild(div);
-            });
+        /**
+         * 从 GM_getValue 获取弹幕数据
+         * @param {number} cid - 弹幕 ID
+         * @returns {Array|null} - 弹幕数据列表或 null（如果不存在或过期）
+         */
+        load: function(cid) {
+            try {
+                const storageKey = `dm_cache_${cid}`;
+                const raw = GM_getValue(storageKey);
+                if (!raw) return null;
 
-        } catch (e) {
-            updateStatus('搜索失败: ' + e);
-            console.error(e);
+                const payload = JSON.parse(raw);
+                if (Date.now() > payload.expiry) {
+                    console.log(`[DanmakuStorage] Cache expired for CID ${cid}`);
+                    GM_deleteValue(storageKey);
+                    return null;
+                }
+                
+                console.log(`[DanmakuStorage] Loaded cache for CID ${cid}`);
+                return payload.data;
+            } catch (e) {
+                console.error("[DanmakuStorage] Load failed:", e);
+                return null;
+            }
+        },
+        
+        /**
+         * 清理所有过期的弹幕缓存
+         */
+        cleanup: function() {
+             const keys = GM_listValues();
+             const now = Date.now();
+             let count = 0;
+             keys.forEach(key => {
+                 if (key.startsWith('dm_cache_')) {
+                     try {
+                         const raw = GM_getValue(key);
+                         if (raw) {
+                             const payload = JSON.parse(raw);
+                             if (now > payload.expiry) {
+                                 GM_deleteValue(key);
+                                 count++;
+                             }
+                         }
+                     } catch (e) {
+                         // Corrupt data
+                         GM_deleteValue(key);
+                     }
+                 }
+             });
+             if (count > 0) console.log(`[DanmakuStorage] Cleaned up ${count} expired caches.`);
         }
-    }
-
-    /**
-     * 处理番剧选择事件，显示分集列表
-     * @param {Object} bangumiItem - 选中的番剧对象
-     */
-    function selectBangumi(bangumiItem) {
-        const title = bangumiItem.title.replace(/<[^>]*>/g, '');
-        updateStatus(`已选择: ${title}`);
-        
-        const listContainer = document.getElementById('bili-search-results');
-        listContainer.innerHTML = `<div style="padding:5px;background:#222;font-weight:bold">${title}</div>`;
-        
-        // 创建分集选择器
-        const epInputContainer = document.createElement('div');
-        epInputContainer.style.marginTop = '10px';
-        epInputContainer.innerHTML = `
-            <input type="text" id="bili-ep-input" placeholder="输入集数 (如 1)" style="width: 80px; padding: 5px; background: #333; color: #fff; border: 1px solid #555; border-radius: 3px;">
-            <button id="bili-ep-btn" style="padding: 5px 10px; cursor: pointer; background: #00a1d6; color: white; border: none; border-radius: 3px;">获取弹幕</button>
-        `;
-        listContainer.appendChild(epInputContainer);
-        
-        // 如果有第一集的信息，保存 ep_id 用于后续查询整个季度的信息
-        let epId = null;
-        if (bangumiItem.eps && bangumiItem.eps.length > 0) {
-            // 通常使用第一集的 ep_id 来获取整个季度的信息
-             epId = bangumiItem.eps[0].id;
-             updateStatus(`准备就绪，请输入集数。参考 ID: ${epId}`);
-        } else {
-             updateStatus('警告：搜索结果中未包含 EP 信息，可能无法获取详情');
-        }
-
-        document.getElementById('bili-ep-btn').onclick = async () => {
-            const epNum = document.getElementById('bili-ep-input').value;
-            if (!epNum) {
-                updateStatus('请输入集数');
-                return;
-            }
-            if (!epId) {
-                updateStatus('无法获取 EP ID，无法查询详情');
-                return;
-            }
-            
-            await fetchBangumiEpCid(epId, epNum);
-        };
-    }
+    };
 
     /**
      * 获取番剧分集的 CID 并加载弹幕
@@ -1226,10 +1316,21 @@
         console.log(`Loading danmaku for CID: ${cid}, BVID: ${bvid}`);
         updateStatus(`准备加载弹幕 (CID: ${cid})...`);
         try {
-            const danmakuXml = await BiliApi.getDanmaku(cid);
-            const danmakuList = DanmakuParser.parseXML(danmakuXml);
-            updateStatus(`加载成功: ${danmakuList.length} 条弹幕`);
-            console.log(`danmakuList: ${danmakuList}`);
+            let danmakuList = DanmakuStorage.load(cid);
+            
+            if (danmakuList) {
+                 updateStatus(`从缓存加载成功: ${danmakuList.length} 条弹幕`);
+            } else {
+                updateStatus(`正在下载弹幕 (CID: ${cid})...`);
+                const danmakuXml = await BiliApi.getDanmaku(cid);
+                danmakuList = DanmakuParser.parseXML(danmakuXml);
+                
+                // Save to storage
+                DanmakuStorage.save(cid, danmakuList);
+                updateStatus(`下载成功并缓存: ${danmakuList.length} 条弹幕`);
+            }
+
+            console.log(`danmakuList length: ${danmakuList.length}`);
             
             // Initialize Engine
             if (!window.danmakuEngine) {
