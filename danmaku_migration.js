@@ -230,12 +230,12 @@
                         <input type="range" id="set-fontsize" min="12" max="48" step="1" value="24">
                     </div>
                     <div class="setting-item">
-                        <div class="setting-label"><span>弹幕速度</span><span id="val-speed">1.0x</span></div>
-                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="1.0"> // Changed default to 1.0 for UI, internal will map
+                        <div class="setting-label"><span>弹幕速度</span><span id="val-speed">0.7x</span></div>
+                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="0.7"> // Changed default to 1.0 for UI, internal will map
                     </div>
                     <div class="setting-item">
-                        <div class="setting-label"><span>显示区域</span><span id="val-area">100%</span></div>
-                        <input type="range" id="set-area" min="0.25" max="1" step="0.25" value="1">
+                        <div class="setting-label"><span>显示区域</span><span id="val-area">25%</span></div>
+                        <input type="range" id="set-area" min="0.25" max="1" step="0.25" value="0.25">
                     </div>
                 </div>
             </div>
@@ -636,13 +636,18 @@
             this.stageWidth = 0; // Logic width (CSS pixels)
             this.stageHeight = 0; // Logic height (CSS pixels)
             
+            // Track System
+            this.tracks = []; // Array to store last danmaku on each track
+            this.trackHeight = 0;
+            this.maxTracks = 0;
+
             // Configuration
             this.config = {
                 fontSize: 24,
                 fontFamily: 'SimHei, Arial, sans-serif',
                 opacity: 1.0,
                 speedScale: 0.7, // Default speed
-                displayArea: 1.0 // 1.0 = Full screen, 0.5 = Top half
+                displayArea: 0.25 // 1.0 = Full screen, 0.5 = Top half
             };
 
             if (this.video) {
@@ -658,6 +663,15 @@
                 // Immediate effect for opacity
                 if (key === 'opacity' && this.canvas) {
                     this.canvas.style.opacity = value;
+                }
+                
+                // If font size or display area changes, we need to recalculate tracks
+                if (key === 'fontSize' || key === 'displayArea') {
+                    // Trigger a resize-like logic to update track info
+                    // We can reuse logic from resize() but maybe abstract it
+                    // For now, let's just manually update what's needed if resize is complex
+                    // Actually, calling resize() is safe if video/container exists
+                    this.resize();
                 }
             }
         }
@@ -744,8 +758,21 @@
             this.canvas.width = this.stageWidth * dpr;
             this.canvas.height = this.stageHeight * dpr;
             
-            // Scale context to ensure drawing operations use CSS pixels
+            // Scale context to match
             this.ctx.scale(dpr, dpr);
+            
+            // Recalculate track info
+            // Track height is essentially font size + some padding
+            // We use config.fontSize for this.
+            this.trackHeight = this.config.fontSize + 8; // 8px padding
+            
+            // Max tracks based on display area and stage height
+            const availableHeight = this.stageHeight * this.config.displayArea;
+            this.maxTracks = Math.floor(availableHeight / this.trackHeight);
+            
+            // Re-initialize tracks array to new size
+            // We might lose track state but that's okay on resize
+            this.tracks = new Array(this.maxTracks).fill(null);
         }
 
         /**
@@ -797,12 +824,85 @@
             // Reset cursor based on current time
             const currentTime = this.video.currentTime + this.offset;
             this.activeDanmaku = []; // Clear current
+            this.tracks = new Array(this.maxTracks).fill(null); // Clear tracks on seek
             
             // Binary search or simple linear scan for new cursor
             this.cursor = 0;
             while (this.cursor < this.danmakuList.length && this.danmakuList[this.cursor].time < currentTime) {
                 this.cursor++;
             }
+        }
+
+        /**
+         * 获取最佳弹幕轨道
+         * @param {Object} dmItem - 弹幕对象
+         * @returns {number|null} - 返回轨道的Y坐标，如果没有可用轨道则返回 null
+         */
+        getBestTrack(dmItem) {
+            const width = this.stageWidth;
+            
+            // Random start index to distribute danmaku evenly
+            const startTrack = Math.floor(Math.random() * this.maxTracks);
+            
+            for (let i = 0; i < this.maxTracks; i++) {
+                const trackIdx = (startTrack + i) % this.maxTracks;
+                const lastDm = this.tracks[trackIdx];
+                
+                // Check if track is available
+                if (!lastDm) {
+                    this.tracks[trackIdx] = dmItem;
+                    return trackIdx * this.trackHeight;
+                }
+                
+                // Collision Detection
+                // Condition A: Entrance not blocked
+                // We add a safety margin (e.g., 20px)
+                if (lastDm.x + lastDm.width + 20 > width) {
+                    continue; // Entrance blocked
+                }
+                
+                // Condition B: No catch-up (rear-end collision)
+                // If new danmaku is faster, check if it will catch up before last one leaves
+                // We re-calculate current speed for both to be safe, or use stored speed
+                // Note: dmItem.speed is already set based on current scale
+                
+                // Calculate time for last danmaku to leave screen completely
+                // distance to travel = (lastDm.x + lastDm.width)
+                // time = distance / speed
+                // (Note: x is decreasing, so distance to edge 0 is x+width)
+                // Actually, since they move left, 'leaving screen' means x + width <= 0.
+                // Current position is lastDm.x. 
+                // Distance to cover to disappear: lastDm.x + lastDm.width.
+                // Time to disappear: (lastDm.x + lastDm.width) / (lastDm.speed * 2) 
+                // (*2 because we move speed*2 per frame in render loop, assuming 60fps roughly, but let's just compare speed values)
+                
+                const lastSpeed = lastDm.speed;
+                const newSpeed = dmItem.speed;
+                
+                if (newSpeed > lastSpeed) {
+                    const distanceLast = lastDm.x + lastDm.width;
+                    const timeLast = distanceLast / lastSpeed;
+                    
+                    const distanceCatch = width - (lastDm.x + lastDm.width); // Distance between them
+                    const speedDiff = newSpeed - lastSpeed;
+                    const timeCatch = distanceCatch / speedDiff;
+                    
+                    if (timeCatch < timeLast) {
+                        continue; // Will catch up
+                    }
+                }
+                
+                // If we passed all checks
+                this.tracks[trackIdx] = dmItem;
+                return trackIdx * this.trackHeight;
+            }
+            
+            // If no track found, force overlap on random track (fallback)
+            // Or return null to discard/queue. Let's stack for now but maybe try to find "least bad" one?
+            // Simple fallback: just use random valid track
+            const fallbackIdx = Math.floor(Math.random() * this.maxTracks);
+            this.tracks[fallbackIdx] = dmItem;
+            return fallbackIdx * this.trackHeight;
         }
 
         /**
@@ -832,18 +932,20 @@
                     this.ctx.font = `bold ${this.config.fontSize}px ${this.config.fontFamily}`;
                     const measure = this.ctx.measureText(dm.text);
                     
-                    // Area limit
-                    const maxY = (height * this.config.displayArea) - 40;
-                    
                     const dmObj = {
                         ...dm,
                         x: width,
-                        y: Math.floor((Math.random() * Math.max(0, maxY)) + 20), // Random Y restricted by area
+                        y: 0, // Will be set by getBestTrack
                         width: measure.width,
                         baseSpeed: (width + measure.width) / 500 * (1 + Math.random() * 0.5) // Store base speed without scale
                     };
                     // Apply current scale initially
                     dmObj.speed = dmObj.baseSpeed * this.config.speedScale;
+                    
+                    // Assign Track
+                    const trackY = this.getBestTrack(dmObj);
+                    dmObj.y = trackY;
+                    
                     this.activeDanmaku.push(dmObj);
                 }
                 
@@ -883,7 +985,26 @@
 
                 // Remove if off screen
                 if (dm.x + dm.width < 0) {
+                    // Release track if this was the last danmaku on it
+                    // But wait, our track system stores "lastDm" reference.
+                    // If we remove this dm from active list, we don't necessarily need to clear the track array
+                    // because the track array holds a reference to check position.
+                    // Even if we remove it from active list, the object still exists in memory if referenced by this.tracks
+                    
+                    // However, to avoid memory leaks, we should probably clear the reference in this.tracks if it's there?
+                    // Actually, the track check logic: if (!lastDm) or if (lastDm.x + width < 0)...
+                    // If we remove it from active list, we can just let it be.
+                    // But if we seek, we clear tracks.
+                    
+                    // Optimization: If the track's last danmaku is THIS one, and it's off screen, 
+                    // we could technically clear it from tracks array to help GC, but it's not strictly necessary for logic
+                    // as the logic checks position.
+                    // Let's just remove from active list.
+                    
                     this.activeDanmaku.splice(i, 1);
+                    
+                    // Optional: Clean up track reference if it's way off screen? 
+                    // Not critical for now.
                 }
             }
 
