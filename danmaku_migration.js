@@ -3,7 +3,7 @@
 // @namespace    http://tam.ermonkey.net/(
 // @version      0.1
 // @description  迁移b站番剧弹幕,并显示到Yinhuadm
-// @author       Kawhi
+// @author       kl2
 // @match        https://player.mcue.cc/yinhua/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
@@ -33,7 +33,7 @@
             border-radius: 8px;
             font-family: Arial, sans-serif;
             font-size: 14px;
-            max-width: 300px;
+            width: 300px; 
             transition: width 0.3s, height 0.3s, padding 0.3s, opacity 0.3s, bottom 0.3s;
             overflow: hidden;
         }
@@ -232,7 +232,7 @@
                     </div>
                     <div class="setting-item">
                         <div class="setting-label"><span>弹幕速度</span><span id="val-speed">1.0x</span></div>
-                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="1.0"> // Changed default to 1.0 for UI, internal will map
+                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="1.0"> 
                     </div>
                     <div class="setting-item">
                         <div class="setting-label"><span>显示区域</span><span id="val-area">50%</span></div>
