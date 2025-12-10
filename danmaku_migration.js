@@ -342,6 +342,87 @@
             document.getElementById('val-area').innerText = Math.round(val * 100) + '%';
             if (engine()) engine().setConfig('displayArea', val);
         });
+
+        // Auto-Fill and Search Logic
+        setTimeout(autoInit, 1000);
+    }
+
+    /**
+     * 自动初始化：尝试从页面标题获取信息并自动搜索
+     */
+    async function autoInit() {
+        // Try to get title from window.config or document.title
+        // Expected format: 'JOJO的奇妙冒险石之海 第03集在线播放 - 樱花动漫'
+        let fullTitle = '';
+        if (window.config && window.config.title) {
+            fullTitle = window.config.title;
+        } else {
+            fullTitle = document.title;
+        }
+
+        if (!fullTitle) return;
+
+        console.log("[Danmaku] Auto-init with title:", fullTitle);
+
+        // Regex to extract Title and Episode Number
+        // Matches "Title 第xx集" pattern
+        // (.*?) matches title non-greedily
+        // \s* matches optional spaces
+        // 第(\d+)集 matches episode number
+        const regex = /^(.*?)\s*第(\d+)集/;
+        const match = fullTitle.match(regex);
+
+        if (match) {
+            const animeTitle = match[1].trim();
+            // Remove leading zeros by converting to number then back to string, or using regex replacement
+            // Example: "03" -> "3", "12" -> "12"
+            const episodeNum = match[2].replace(/^0+/, ''); 
+
+            console.log(`[Danmaku] Parsed: Title="${animeTitle}", Episode=${episodeNum} (Original: ${match[2]})`);
+
+            // Fill inputs
+            const searchInput = document.getElementById('bili-search-input');
+            if (searchInput) {
+                searchInput.value = animeTitle;
+                
+                updateStatus(`自动识别: ${animeTitle} 第${episodeNum}集`);
+                
+                // Auto Search
+                try {
+                    updateStatus(`自动搜索: ${animeTitle}...`);
+                    const results = await BiliApi.search(animeTitle);
+                    
+                    if (results && results.length > 0) {
+                        // Select first result automatically
+                        const firstResult = results[0];
+                        updateStatus(`自动选择第一个结果: ${firstResult.title}`);
+                        
+                        // We need to render the list first to follow flow, or just call select directly
+                        // Let's call select directly but also update UI
+                        const listContainer = document.getElementById('bili-search-results');
+                        listContainer.innerHTML = ''; // Clear previous
+                        
+                        // Mimic selection
+                        selectBangumi(firstResult);
+                        
+                        // Fill episode and trigger fetch
+                        const epInput = document.getElementById('bili-ep-input');
+                        const epBtn = document.getElementById('bili-ep-btn');
+                        
+                        if (epInput && epBtn) {
+                            epInput.value = episodeNum;
+                            // Trigger click to fetch cid and danmaku
+                            epBtn.click();
+                        }
+                    } else {
+                        updateStatus('自动搜索未找到结果');
+                    }
+                } catch (e) {
+                    console.error("[Danmaku] Auto-init failed:", e);
+                    updateStatus('自动初始化失败: ' + e.message);
+                }
+            }
+        }
     }
 
     /**
