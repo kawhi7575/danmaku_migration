@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Bilibili Danmaku Migrator for Yinhuadm(B站弹幕迁移工具)
-// @namespace    http://tampermonkey.net/
+// @namespace    http://tam.ermonkey.net/(
 // @version      0.1
 // @description  迁移b站番剧弹幕,并显示到Yinhuadm
 // @author       Kawhi
@@ -335,7 +335,7 @@
             // So higher speedScale = faster. 
             // Default internal is 0.5. Let's map 1.0 UI -> 0.7 internal (standard), range 0.5-2.0 UI
             // Simple mapping: internal = val * 0.7
-            if (engine()) engine().setConfig('speedScale', val * 0.7);
+            if (engine()) engine().setConfig('speedScale', val);
         });
 
         document.getElementById('set-area').addEventListener('input', (e) => {
@@ -643,13 +643,24 @@
             this.maxTracks = 0;
 
             // Configuration
-            this.config = {
+            // Load from storage or use defaults
+            const savedConfig = GM_getValue('danmaku_config', {});
+            
+            this.config = Object.assign({
                 fontSize: 28,
                 fontFamily: 'SimHei, Arial, sans-serif',
                 opacity: 1.0,
-                speedScale: 0.7, // Default speed
+                speedScale: 1.0, // Default speed
                 displayArea: 0.5 // 1.0 = Full screen, 0.5 = Top half
-            };
+            }, savedConfig);
+            
+            // Sync UI inputs with loaded config (if UI exists)
+            // Note: UI might be created after engine, or engine created after UI.
+            // But in this script, createUI calls window.danmakuEngine = new DanmakuEngine().
+            // So we need a way to update UI values after initialization.
+            // We can dispatch an event or just check in createUI?
+            // Actually, better to update UI elements if they exist.
+            this.updateUIValues();
 
             if (this.video) {
                 this.init();
@@ -657,10 +668,40 @@
                 console.warn("[DanmakuEngine] No video element found during initialization.");
             }
         }
+        
+        updateUIValues() {
+            const opacityInput = document.getElementById('set-opacity');
+            if (opacityInput) {
+                opacityInput.value = this.config.opacity;
+                document.getElementById('val-opacity').innerText = Math.round(this.config.opacity * 100) + '%';
+            }
+            
+            const fontSizeInput = document.getElementById('set-fontsize');
+            if (fontSizeInput) {
+                fontSizeInput.value = this.config.fontSize;
+                document.getElementById('val-fontsize').innerText = this.config.fontSize + 'px';
+            }
+            
+            const speedInput = document.getElementById('set-speed');
+            if (speedInput) {
+                speedInput.value = this.config.speedScale;
+                document.getElementById('val-speed').innerText = this.config.speedScale.toFixed(1) + 'x';
+            }
+            
+            const areaInput = document.getElementById('set-area');
+            if (areaInput) {
+                areaInput.value = this.config.displayArea;
+                document.getElementById('val-area').innerText = Math.round(this.config.displayArea * 100) + '%';
+            }
+        }
 
         setConfig(key, value) {
             if (this.config.hasOwnProperty(key)) {
                 this.config[key] = value;
+                
+                // Save to storage
+                GM_setValue('danmaku_config', this.config);
+
                 // Immediate effect for opacity
                 if (key === 'opacity' && this.canvas) {
                     this.canvas.style.opacity = value;
