@@ -227,16 +227,16 @@
                         <input type="range" id="set-opacity" min="0.1" max="1" step="0.1" value="1">
                     </div>
                     <div class="setting-item">
-                        <div class="setting-label"><span>字体大小</span><span id="val-fontsize">24px</span></div>
-                        <input type="range" id="set-fontsize" min="12" max="48" step="1" value="24">
+                        <div class="setting-label"><span>字体大小</span><span id="val-fontsize">28px</span></div>
+                        <input type="range" id="set-fontsize" min="12" max="48" step="1" value="28">
                     </div>
                     <div class="setting-item">
-                        <div class="setting-label"><span>弹幕速度</span><span id="val-speed">0.7x</span></div>
-                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="0.7"> // Changed default to 1.0 for UI, internal will map
+                        <div class="setting-label"><span>弹幕速度</span><span id="val-speed">1.0x</span></div>
+                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="1.0"> // Changed default to 1.0 for UI, internal will map
                     </div>
                     <div class="setting-item">
-                        <div class="setting-label"><span>显示区域</span><span id="val-area">25%</span></div>
-                        <input type="range" id="set-area" min="0.25" max="1" step="0.25" value="0.25">
+                        <div class="setting-label"><span>显示区域</span><span id="val-area">50%</span></div>
+                        <input type="range" id="set-area" min="0.25" max="1" step="0.25" value="0.5">
                     </div>
                 </div>
             </div>
@@ -644,11 +644,11 @@
 
             // Configuration
             this.config = {
-                fontSize: 24,
+                fontSize: 28,
                 fontFamily: 'SimHei, Arial, sans-serif',
                 opacity: 1.0,
                 speedScale: 0.7, // Default speed
-                displayArea: 0.25 // 1.0 = Full screen, 0.5 = Top half
+                displayArea: 0.5 // 1.0 = Full screen, 0.5 = Top half
             };
 
             if (this.video) {
@@ -863,20 +863,6 @@
                 }
                 
                 // Condition B: No catch-up (rear-end collision)
-                // If new danmaku is faster, check if it will catch up before last one leaves
-                // We re-calculate current speed for both to be safe, or use stored speed
-                // Note: dmItem.speed is already set based on current scale
-                
-                // Calculate time for last danmaku to leave screen completely
-                // distance to travel = (lastDm.x + lastDm.width)
-                // time = distance / speed
-                // (Note: x is decreasing, so distance to edge 0 is x+width)
-                // Actually, since they move left, 'leaving screen' means x + width <= 0.
-                // Current position is lastDm.x. 
-                // Distance to cover to disappear: lastDm.x + lastDm.width.
-                // Time to disappear: (lastDm.x + lastDm.width) / (lastDm.speed * 2) 
-                // (*2 because we move speed*2 per frame in render loop, assuming 60fps roughly, but let's just compare speed values)
-                
                 const lastSpeed = lastDm.speed;
                 const newSpeed = dmItem.speed;
                 
@@ -898,12 +884,8 @@
                 return trackIdx * this.trackHeight;
             }
             
-            // If no track found, force overlap on random track (fallback)
-            // Or return null to discard/queue. Let's stack for now but maybe try to find "least bad" one?
-            // Simple fallback: just use random valid track
-            const fallbackIdx = Math.floor(Math.random() * this.maxTracks);
-            this.tracks[fallbackIdx] = dmItem;
-            return fallbackIdx * this.trackHeight;
+            // If no track found
+            return null;
         }
 
         /**
@@ -920,34 +902,63 @@
             const width = this.stageWidth;
             const height = this.stageHeight;
             
+            // Fixed duration logic: Standard Bilibili danmaku takes ~5s to cross screen
+            // We use speedScale to adjust this duration.
+            // Duration = 5s / speedScale (e.g., scale 1.0 -> 5s, scale 2.0 -> 2.5s)
+            // Speed (pixels/frame) = (Screen Width + Text Width) / (Duration * 60fps)
+            // This ensures consistent speed regardless of resolution
+            const baseDuration = 5.0; // Seconds
+
             // Add new danmaku
+            let addedCount = 0;
+            const MAX_ADDED_PER_FRAME = 5; // Limit per frame to prevent spikes
+
             while (this.cursor < this.danmakuList.length) {
+                // Optimization: Don't add if too many on screen (e.g. > 300)
+                if (this.activeDanmaku.length > 300) break;
+                if (addedCount >= MAX_ADDED_PER_FRAME) break;
+
                 const dm = this.danmakuList[this.cursor];
                 // Check if it's time to show this danmaku
                 // We add a small buffer (0.1s) to catch danmaku that should appear in this frame
                 if (dm.time > currentTime) break; 
                 
-                // Only add if it's not too old (e.g., > 2 seconds ago), to prevent flooding after seek/lag
-                if (currentTime - dm.time < 2.0) {
+                // Only add if it's not too old (e.g., > 1 seconds ago), to prevent flooding after seek/lag
+                // Reduced window from 2.0 to 1.0 to drop outdated ones faster
+                if (currentTime - dm.time < 1.0) {
                     // Initialize position and properties
                     this.ctx.font = `bold ${this.config.fontSize}px ${this.config.fontFamily}`;
                     const measure = this.ctx.measureText(dm.text);
                     
+                    // Calculate Base Speed (pixels per frame at 60fps)
+                    // We calculate it dynamically based on width to ensure constant duration
+                    // dm.speed will be updated in loop, but we need initial value for collision check
+                    const duration = baseDuration / this.config.speedScale;
+                    const totalDistance = width + measure.width;
+                    const speed = totalDistance / (duration * 60);
+
                     const dmObj = {
                         ...dm,
                         x: width,
                         y: 0, // Will be set by getBestTrack
                         width: measure.width,
-                        baseSpeed: (width + measure.width) / 500 * (1 + Math.random() * 0.5) // Store base speed without scale
+                        baseSpeed: speed / this.config.speedScale, // Store base unit speed
+                        speed: speed
                     };
-                    // Apply current scale initially
-                    dmObj.speed = dmObj.baseSpeed * this.config.speedScale;
                     
                     // Assign Track
                     const trackY = this.getBestTrack(dmObj);
-                    dmObj.y = trackY;
                     
-                    this.activeDanmaku.push(dmObj);
+                    if (trackY !== null) {
+                        dmObj.y = trackY;
+                        this.activeDanmaku.push(dmObj);
+                        addedCount++;
+                    } else {
+                        // Drop strategy: If screen full, drop the danmaku
+                        // Or maybe queue it? For now, dropping is safer for performance.
+                        // Ideally we should have a reserve queue but let's keep it simple.
+                        // Log dropped count?
+                    }
                 }
                 
                 this.cursor++;
@@ -965,24 +976,28 @@
             for (let i = this.activeDanmaku.length - 1; i >= 0; i--) {
                 const dm = this.activeDanmaku[i];
                 
-                // Update speed dynamically if config changes
-                // We re-calculate speed based on baseSpeed and current config.speedScale
-                // This ensures existing danmaku respond to speed changes immediately and persistently
-                dm.speed = dm.baseSpeed * this.config.speedScale;
+                // Update speed dynamically if config changes or resize happens
+                // Recalculate based on current screen width to maintain duration consistency
+                const duration = baseDuration / this.config.speedScale;
+                const totalDistance = this.stageWidth + dm.width;
+                dm.speed = totalDistance / (duration * 60);
 
                 // Move
-                dm.x -= dm.speed * 2; // Speed multiplier (frame based)
+                dm.x -= dm.speed; // Speed is already pixels/frame
                 
                 // Draw with integer coordinates to avoid sub-pixel blurring
                 const drawX = Math.floor(dm.x);
                 const drawY = Math.floor(dm.y);
                 
-                this.ctx.fillStyle = '#' + (dm.color || 16777215).toString(16).padStart(6, '0');
-                // Stroke for better visibility
-                this.ctx.strokeStyle = 'black';
-                this.ctx.lineWidth = 1.5;
-                this.ctx.strokeText(dm.text, drawX, drawY);
-                this.ctx.fillText(dm.text, drawX, drawY);
+                // Optimization: Skip drawing if out of visible range (left or right)
+                if (drawX + dm.width > 0 && drawX < this.stageWidth) {
+                    this.ctx.fillStyle = '#' + (dm.color || 16777215).toString(16).padStart(6, '0');
+                    // Stroke for better visibility
+                    this.ctx.strokeStyle = 'black';
+                    this.ctx.lineWidth = 1.5;
+                    this.ctx.strokeText(dm.text, drawX, drawY);
+                    this.ctx.fillText(dm.text, drawX, drawY);
+                }
 
                 // Remove if off screen
                 if (dm.x + dm.width < 0) {
