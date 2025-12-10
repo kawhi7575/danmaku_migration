@@ -23,9 +23,9 @@
     GM_addStyle(`
         #${UI_ID} {
             position: fixed;
-            bottom: 20px;
+            bottom: 60px; /* Adjusted from 20px to avoid blocking progress bar */
             right: 20px;
-            z-index: 9999;
+            z-index: 2147483647; /* Increased z-index to be on top of everything including fullscreen video controls */
             background: rgba(0, 0, 0, 0.8);
             color: white;
             padding: 10px;
@@ -33,6 +33,31 @@
             font-family: Arial, sans-serif;
             font-size: 14px;
             max-width: 300px;
+            transition: width 0.3s, height 0.3s, padding 0.3s, opacity 0.3s, bottom 0.3s;
+            overflow: hidden;
+        }
+        #${UI_ID}.minimized {
+            width: 40px;
+            height: 40px;
+            padding: 0;
+            border-radius: 50%;
+            cursor: pointer;
+            background: rgba(0, 161, 214, 0.8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            /* bottom is inherited, but we might want it slightly higher or same */
+        }
+        #${UI_ID}.minimized .content-wrapper {
+            display: none;
+        }
+        #${UI_ID} .restore-btn {
+            display: none;
+            font-size: 20px;
+            font-weight: bold;
+        }
+        #${UI_ID}.minimized .restore-btn {
+            display: block;
         }
         #${UI_ID} .header {
             display: flex;
@@ -42,7 +67,54 @@
             font-weight: bold;
             cursor: move;
         }
-        #${UI_ID} input {
+        #${UI_ID} .tab-header {
+            display: flex;
+            border-bottom: 1px solid #555;
+            margin-bottom: 10px;
+        }
+        #${UI_ID} .tab-btn {
+            padding: 5px 10px;
+            cursor: pointer;
+            opacity: 0.7;
+            border-bottom: 2px solid transparent;
+        }
+        #${UI_ID} .tab-btn.active {
+            opacity: 1;
+            border-bottom-color: #00a1d6;
+            font-weight: bold;
+        }
+        #${UI_ID} .tab-content {
+            display: none;
+        }
+        #${UI_ID} .tab-content.active {
+            display: block;
+        }
+        #${UI_ID} .setting-item {
+            margin-bottom: 8px;
+        }
+        #${UI_ID} .setting-label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            margin-bottom: 3px;
+        }
+        #${UI_ID} input[type="range"] {
+            width: 100%;
+            height: 4px;
+            background: #555;
+            border-radius: 2px;
+            appearance: none;
+            outline: none;
+        }
+        #${UI_ID} input[type="range"]::-webkit-slider-thumb {
+            appearance: none;
+            width: 12px;
+            height: 12px;
+            background: #00a1d6;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        #${UI_ID} input[type="text"], #${UI_ID} input[type="number"] {
             width: 100%;
             padding: 5px;
             margin-bottom: 5px;
@@ -50,6 +122,7 @@
             border: 1px solid #555;
             color: white;
             border-radius: 4px;
+            box-sizing: border-box;
         }
         #${UI_ID} button {
             background: #00a1d6;
@@ -121,28 +194,154 @@
         const container = document.createElement('div');
         container.id = UI_ID;
         container.innerHTML = `
-            <div class="header">
-                <span>B站弹幕助手</span>
-                <span style="cursor:pointer" onclick="this.parentElement.parentElement.style.display='none'">[x]</span>
+            <div class="restore-btn">弹</div>
+            <div class="content-wrapper">
+                <div class="header">
+                    <span>B站弹幕助手</span>
+                    <span id="minimize-btn" style="cursor:pointer" title="最小化">[-]</span>
+                </div>
+                
+                <div class="tab-header">
+                    <div class="tab-btn active" data-tab="search">搜索</div>
+                    <div class="tab-btn" data-tab="settings">设置</div>
+                </div>
+
+                <div id="tab-search" class="tab-content active">
+                    <div>
+                        <input type="text" id="bili-search-input" placeholder="输入番剧名或BVID...">
+                        <button id="bili-search-btn">搜索 B站</button>
+                    </div>
+                    <div id="bili-search-results" class="result-list"></div>
+                    <div class="offset-controls">
+                        <button id="offset-minus">-1s</button>
+                        <input type="number" id="offset-val" value="0" style="width: 50px; text-align: center;">
+                        <button id="offset-plus">+1s</button>
+                    </div>
+                    <div class="status" id="bili-status">等待操作...</div>
+                </div>
+
+                <div id="tab-settings" class="tab-content">
+                    <div class="setting-item">
+                        <div class="setting-label"><span>不透明度</span><span id="val-opacity">100%</span></div>
+                        <input type="range" id="set-opacity" min="0.1" max="1" step="0.1" value="1">
+                    </div>
+                    <div class="setting-item">
+                        <div class="setting-label"><span>字体大小</span><span id="val-fontsize">24px</span></div>
+                        <input type="range" id="set-fontsize" min="12" max="48" step="1" value="24">
+                    </div>
+                    <div class="setting-item">
+                        <div class="setting-label"><span>弹幕速度</span><span id="val-speed">1.0x</span></div>
+                        <input type="range" id="set-speed" min="0.5" max="2.0" step="0.1" value="1.0"> // Changed default to 1.0 for UI, internal will map
+                    </div>
+                    <div class="setting-item">
+                        <div class="setting-label"><span>显示区域</span><span id="val-area">100%</span></div>
+                        <input type="range" id="set-area" min="0.25" max="1" step="0.25" value="1">
+                    </div>
+                </div>
             </div>
-            <div>
-                <input type="text" id="bili-search-input" placeholder="输入番剧名或BVID...">
-                <button id="bili-search-btn">搜索 B站</button>
-            </div>
-            <div id="bili-search-results" class="result-list"></div>
-            <div class="offset-controls">
-                <button id="offset-minus">-1s</button>
-                <input type="number" id="offset-val" value="0" style="width: 50px; text-align: center;">
-                <button id="offset-plus">+1s</button>
-            </div>
-            <div class="status" id="bili-status">等待操作...</div>
         `;
         document.body.appendChild(container);
+
+        // Fullscreen Handling
+        // Function to move UI to the fullscreen element if available
+        function handleFullscreenChange() {
+            const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
+            if (fullscreenElement) {
+                // If entering fullscreen, move container to fullscreen element
+                // But typically, elements inside body are not visible in fullscreen unless they are children of the fullscreen element
+                // OR if the fullscreen element is the body/html.
+                // If video container is fullscreened, we need to append UI to it.
+                if (fullscreenElement !== document.body && fullscreenElement !== document.documentElement) {
+                    fullscreenElement.appendChild(container);
+                }
+            } else {
+                // If exiting fullscreen, move back to body
+                if (container.parentElement !== document.body) {
+                    document.body.appendChild(container);
+                }
+            }
+        }
+
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+        document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+        document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+        document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+
+
+        // Minimize/Restore Logic
+        const minimizeBtn = document.getElementById('minimize-btn');
+        const restoreBtn = container.querySelector('.restore-btn');
+        
+        minimizeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            container.classList.add('minimized');
+        });
+        
+        container.addEventListener('click', (e) => {
+            if (container.classList.contains('minimized')) {
+                container.classList.remove('minimized');
+            }
+        });
+        
+        // Prevent clicking inside content from restoring (if we want that behavior, but current click listener on container handles restore)
+        // Actually, we want clicking the content when NOT minimized to NOT trigger restore logic (which is fine since we check for class)
+        // But we need to make sure clicking content doesn't propagate if we had a toggle on container. 
+        // Here, the restore action is only valid when minimized.
+        // When NOT minimized, clicks on content work as expected.
+        // However, we should stop propagation on content wrapper to avoid any potential issues if we added more click handlers.
+        container.querySelector('.content-wrapper').addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+
+
+        // Tab Switching
+        const tabs = container.querySelectorAll('.tab-btn');
+        tabs.forEach(btn => {
+            btn.addEventListener('click', () => {
+                tabs.forEach(t => t.classList.remove('active'));
+                container.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                
+                btn.classList.add('active');
+                document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+            });
+        });
 
         // Basic Event Listeners
         document.getElementById('bili-search-btn').addEventListener('click', handleSearch);
         document.getElementById('offset-minus').addEventListener('click', () => adjustOffset(-1));
         document.getElementById('offset-plus').addEventListener('click', () => adjustOffset(1));
+
+        // Settings Listeners
+        const engine = () => window.danmakuEngine;
+        
+        document.getElementById('set-opacity').addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            document.getElementById('val-opacity').innerText = Math.round(val * 100) + '%';
+            if (engine()) engine().setConfig('opacity', val);
+        });
+
+        document.getElementById('set-fontsize').addEventListener('input', (e) => {
+            const val = parseInt(e.target.value);
+            document.getElementById('val-fontsize').innerText = val + 'px';
+            if (engine()) engine().setConfig('fontSize', val);
+        });
+
+        document.getElementById('set-speed').addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            document.getElementById('val-speed').innerText = val.toFixed(1) + 'x';
+            // Invert logic: higher value means faster, so lower speedScale (if we use duration) or higher if velocity.
+            // Current engine uses: speed = (width + measure.width) / 500 * this.config.speedScale
+            // So higher speedScale = faster. 
+            // Default internal is 0.5. Let's map 1.0 UI -> 0.7 internal (standard), range 0.5-2.0 UI
+            // Simple mapping: internal = val * 0.7
+            if (engine()) engine().setConfig('speedScale', val * 0.7);
+        });
+
+        document.getElementById('set-area').addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            document.getElementById('val-area').innerText = Math.round(val * 100) + '%';
+            if (engine()) engine().setConfig('displayArea', val);
+        });
     }
 
     /**
@@ -361,14 +560,24 @@
                 fontSize: 24,
                 fontFamily: 'SimHei, Arial, sans-serif',
                 opacity: 1.0,
-                speedScale: 0.5,
-                trackHeight: 30
+                speedScale: 0.7, // Default speed
+                displayArea: 1.0 // 1.0 = Full screen, 0.5 = Top half
             };
 
             if (this.video) {
                 this.init();
             } else {
                 console.warn("[DanmakuEngine] No video element found during initialization.");
+            }
+        }
+
+        setConfig(key, value) {
+            if (this.config.hasOwnProperty(key)) {
+                this.config[key] = value;
+                // Immediate effect for opacity
+                if (key === 'opacity' && this.canvas) {
+                    this.canvas.style.opacity = value;
+                }
             }
         }
 
@@ -539,14 +748,21 @@
                 // Only add if it's not too old (e.g., > 2 seconds ago), to prevent flooding after seek/lag
                 if (currentTime - dm.time < 2.0) {
                     // Initialize position and properties
+                    this.ctx.font = `bold ${this.config.fontSize}px ${this.config.fontFamily}`;
                     const measure = this.ctx.measureText(dm.text);
+                    
+                    // Area limit
+                    const maxY = (height * this.config.displayArea) - 40;
+                    
                     const dmObj = {
                         ...dm,
                         x: width,
-                        y: Math.floor((Math.random() * (height - 40)) + 20), // Random Y, integer
+                        y: Math.floor((Math.random() * Math.max(0, maxY)) + 20), // Random Y restricted by area
                         width: measure.width,
-                        speed: (width + measure.width) / 500 * this.config.speedScale * (1 + Math.random() * 0.5) // Randomize speed slightly
+                        baseSpeed: (width + measure.width) / 500 * (1 + Math.random() * 0.5) // Store base speed without scale
                     };
+                    // Apply current scale initially
+                    dmObj.speed = dmObj.baseSpeed * this.config.speedScale;
                     this.activeDanmaku.push(dmObj);
                 }
                 
@@ -559,9 +775,17 @@
             this.ctx.shadowColor = 'rgba(0,0,0,0.5)';
             this.ctx.shadowBlur = 2;
             
+            // Global Alpha for Opacity handled by canvas style mostly, but can do context-level too if mixed
+            // But canvas.style.opacity is cheaper for global
+            
             for (let i = this.activeDanmaku.length - 1; i >= 0; i--) {
                 const dm = this.activeDanmaku[i];
                 
+                // Update speed dynamically if config changes
+                // We re-calculate speed based on baseSpeed and current config.speedScale
+                // This ensures existing danmaku respond to speed changes immediately and persistently
+                dm.speed = dm.baseSpeed * this.config.speedScale;
+
                 // Move
                 dm.x -= dm.speed * 2; // Speed multiplier (frame based)
                 
