@@ -33,7 +33,7 @@
 
 脚本安装后，在支持的网站播放视频时，页面右下角会出现一个悬浮控制面板。
 
-![alt text](https://github.com/kawhi7575/danmaku_migration/docs/pictures/image.png)
+![alt text](https://github.com/kawhi7575/danmaku_migration/blob/master/docs/pictures/image.png)
 
 ### 2. 搜索与加载弹幕
 
@@ -44,7 +44,7 @@
     3.  在搜索结果中点击对应的视频标题。
     4.  如果视频包含多个分集，选择正确的分集（如 P1, P2...）。
 
-![alt text](https://github.com/kawhi7575/danmaku_migration/docs/pictures/image-2.png)
+![alt text](https://github.com/kawhi7575/danmaku_migration/blob/master/docs/pictures/image-2.png)
 
 ### 3. 调整设置
 
@@ -55,7 +55,7 @@
 *   **Speed (速度)**: 调整弹幕飞行速度。
 *   **Display Area (显示区域)**: 限制弹幕只在屏幕上方部分区域显示。
 
-![alt text](https://github.com/kawhi7575/danmaku_migration/docs/pictures/image3.png)
+![alt text](https://github.com/kawhi7575/danmaku_migration/blob/master/docs/pictures/image3.png)
 
 ### 4. 弹幕同步
 
@@ -68,7 +68,7 @@
 
 点击面板右上角的最小化按钮（或双击面板顶部区域），可以将面板收起为一个圆形图标，避免遮挡视线。再次点击图标即可恢复。
 
-![alt text](https://github.com/kawhi7575/danmaku_migration/docs/pictures/image4.png)
+![alt text](https://github.com/kawhi7575/danmaku_migration/blob/master/docs/pictures/image4.png)
 
 ## 常见问题
 
