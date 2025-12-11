@@ -60,9 +60,7 @@ build/
 tmp/
 out/
 
-module_api.js
-module_engine.js
-module_parser.js
+module_*.js
 
 test_api_mock.html
 test_engine.html
