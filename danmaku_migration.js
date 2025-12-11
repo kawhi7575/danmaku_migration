@@ -17,16 +17,16 @@
 (function() {
     'use strict';
 
-    // UI Constants
+    // UI 常量
     const UI_ID = 'bili-danmaku-overlay';
     
-    // Inject Styles
+    // 注入样式
     GM_addStyle(`
         #${UI_ID} {
             position: fixed;
-            bottom: 60px; /* Adjusted from 20px to avoid blocking progress bar */
+            bottom: 60px;
             right: 20px;
-            z-index: 2147483647; /* Increased z-index to be on top of everything including fullscreen video controls */
+            z-index: 2147483647;
             background: rgba(0, 0, 0, 0.8);
             color: white;
             padding: 10px;
@@ -47,7 +47,6 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            /* bottom is inherited, but we might want it slightly higher or same */
         }
         #${UI_ID}.minimized .content-wrapper {
             display: none;
@@ -186,7 +185,7 @@
         }
     `);
 
-    // Create UI
+    // 创建 UI
     /**
      * 创建并注入控制面板 UI
      * 包含搜索框、结果列表和时间偏移控制按钮
@@ -243,20 +242,17 @@
         `;
         document.body.appendChild(container);
 
-        // Fullscreen Handling
-        // Function to move UI to the fullscreen element if available
+        // 全屏处理
+        // 如果可用，将UI移动到全屏元素
         function handleFullscreenChange() {
             const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
             if (fullscreenElement) {
-                // If entering fullscreen, move container to fullscreen element
-                // But typically, elements inside body are not visible in fullscreen unless they are children of the fullscreen element
-                // OR if the fullscreen element is the body/html.
-                // If video container is fullscreened, we need to append UI to it.
+                // 如果进入全屏，将容器移动到全屏元素
                 if (fullscreenElement !== document.body && fullscreenElement !== document.documentElement) {
                     fullscreenElement.appendChild(container);
                 }
             } else {
-                // If exiting fullscreen, move back to body
+                // 如果退出全屏，移回body
                 if (container.parentElement !== document.body) {
                     document.body.appendChild(container);
                 }
@@ -269,7 +265,7 @@
         document.addEventListener('MSFullscreenChange', handleFullscreenChange);
 
 
-        // Minimize/Restore Logic
+        // 最小化/恢复逻辑
         const minimizeBtn = document.getElementById('minimize-btn');
         const restoreBtn = container.querySelector('.restore-btn');
         
@@ -284,18 +280,13 @@
             }
         });
         
-        // Prevent clicking inside content from restoring (if we want that behavior, but current click listener on container handles restore)
-        // Actually, we want clicking the content when NOT minimized to NOT trigger restore logic (which is fine since we check for class)
-        // But we need to make sure clicking content doesn't propagate if we had a toggle on container. 
-        // Here, the restore action is only valid when minimized.
-        // When NOT minimized, clicks on content work as expected.
-        // However, we should stop propagation on content wrapper to avoid any potential issues if we added more click handlers.
+        // 防止点击内容区域触发恢复
         container.querySelector('.content-wrapper').addEventListener('click', (e) => {
             e.stopPropagation();
         });
 
 
-        // Tab Switching
+        // 标签切换
         const tabs = container.querySelectorAll('.tab-btn');
         tabs.forEach(btn => {
             btn.addEventListener('click', () => {
@@ -307,12 +298,12 @@
             });
         });
 
-        // Basic Event Listeners
+        // 基本事件监听器
         document.getElementById('bili-search-btn').addEventListener('click', handleSearch);
         document.getElementById('offset-minus').addEventListener('click', () => adjustOffset(-1));
         document.getElementById('offset-plus').addEventListener('click', () => adjustOffset(1));
 
-        // Settings Listeners
+        // 设置监听器
         const engine = () => window.danmakuEngine;
         
         document.getElementById('set-opacity').addEventListener('input', (e) => {
@@ -330,11 +321,9 @@
         document.getElementById('set-speed').addEventListener('input', (e) => {
             const val = parseFloat(e.target.value);
             document.getElementById('val-speed').innerText = val.toFixed(1) + 'x';
-            // Invert logic: higher value means faster, so lower speedScale (if we use duration) or higher if velocity.
-            // Current engine uses: speed = (width + measure.width) / 500 * this.config.speedScale
-            // So higher speedScale = faster. 
-            // Default internal is 0.5. Let's map 1.0 UI -> 0.7 internal (standard), range 0.5-2.0 UI
-            // Simple mapping: internal = val * 0.7
+            // 反转逻辑：值越高越快，所以如果使用持续时间则降低speedScale，如果使用速度则提高。
+            // 当前引擎使用：speed = (width + measure.width) / 500 * this.config.speedScale
+            // 所以更高的speedScale = 更快。
             if (engine()) engine().setConfig('speedScale', val);
         });
 
@@ -344,7 +333,7 @@
             if (engine()) engine().setConfig('displayArea', val);
         });
 
-        // Auto-Fill and Search Logic
+        // 自动填充和搜索逻辑
         setTimeout(autoInit, 1000);
     }
 
@@ -352,8 +341,8 @@
      * 自动初始化：尝试从页面标题获取信息并自动搜索
      */
     async function autoInit() {
-        // Try to get title from window.config or document.title
-        // Expected format: 'JOJO的奇妙冒险石之海 第03集在线播放 - 樱花动漫'
+        // 尝试从 window.config 或 document.title 获取标题
+        // 预期格式: 'JOJO的奇妙冒险石之海 第03集在线播放 - 樱花动漫'
         let fullTitle = '';
         if (window.config && window.config.title) {
             fullTitle = window.config.title;
@@ -365,54 +354,54 @@
 
         console.log("[Danmaku] Auto-init with title:", fullTitle);
 
-        // Regex to extract Title and Episode Number
-        // Matches "Title 第xx集" pattern
-        // (.*?) matches title non-greedily
-        // \s* matches optional spaces
-        // 第(\d+)集 matches episode number
+        // 正则表达式提取标题和集数
+        // 匹配 "Title 第xx集" 模式
+        // (.*?) 非贪婪匹配标题
+        // \s* 匹配可选空格
+        // 第(\d+)集 匹配集数
         const regex = /^(.*?)\s*第(\d+)集/;
         const match = fullTitle.match(regex);
 
         if (match) {
             const animeTitle = match[1].trim();
-            // Remove leading zeros by converting to number then back to string, or using regex replacement
-            // Example: "03" -> "3", "12" -> "12"
+            // 通过转换为数字再转回字符串去除前导零，或者使用正则替换
+            // 例如: "03" -> "3", "12" -> "12"
             const episodeNum = match[2].replace(/^0+/, ''); 
 
             console.log(`[Danmaku] Parsed: Title="${animeTitle}", Episode=${episodeNum} (Original: ${match[2]})`);
 
-            // Fill inputs
+            // 填充输入框
             const searchInput = document.getElementById('bili-search-input');
             if (searchInput) {
                 searchInput.value = animeTitle;
                 
                 updateStatus(`自动识别: ${animeTitle} 第${episodeNum}集`);
                 
-                // Auto Search
+                // 自动搜索
                 try {
                     updateStatus(`自动搜索: ${animeTitle}...`);
                     const results = await BiliApi.search(animeTitle);
                     
                     if (results && results.length > 0) {
-                        // Select first result automatically
+                        // 自动选择第一个结果
                         const firstResult = results[0];
                         updateStatus(`自动选择第一个结果: ${firstResult.title}`);
                         
-                        // We need to render the list first to follow flow, or just call select directly
-                        // Let's call select directly but also update UI
+                        // 我们需要先渲染列表以遵循流程，或者直接调用 select
+                        // 让我们直接调用 select 但也更新 UI
                         const listContainer = document.getElementById('bili-search-results');
-                        listContainer.innerHTML = ''; // Clear previous
+                        listContainer.innerHTML = ''; // 清除之前的
                         
-                        // Mimic selection
+                        // 模拟选择
                         selectBangumi(firstResult);
                         
-                        // Fill episode and trigger fetch
+                        // 填充集数并触发获取
                         const epInput = document.getElementById('bili-ep-input');
                         const epBtn = document.getElementById('bili-ep-btn');
                         
                         if (epInput && epBtn) {
                             epInput.value = episodeNum;
-                            // Trigger click to fetch cid and danmaku
+                            // 触发点击以获取 cid 和弹幕
                             epBtn.click();
                         }
                     } else {
@@ -438,7 +427,7 @@
         if (window.danmakuEngine) {
             window.danmakuEngine.setOffset(newVal);
             updateStatus(`时间偏移已更新: ${newVal}s`);
-            // Force re-seek to apply immediate effect
+            // 强制重新seek以立即应用效果
             window.danmakuEngine.seek();
         }
     }
@@ -470,8 +459,8 @@
                 if (!pAttr) continue;
 
                 const attrs = pAttr.split(',');
-                // Format: time, type, size, color, date, pool, senderId, rowId
-                // Example: 25.12345,1,25,16777215,13123123,0,abcde,12345
+                // 格式: time, type, size, color, date, pool, senderId, rowId
+                // 示例: 25.12345,1,25,16777215,13123123,0,abcde,12345
                 
                 danmakuList.push({
                     time: parseFloat(attrs[0]),
@@ -483,7 +472,7 @@
                 });
             }
 
-            // Sort by time
+            // 按时间排序
             danmakuList.sort((a, b) => a.time - b.time);
             return danmakuList;
         }
@@ -625,7 +614,7 @@
         document.getElementById('bili-status').textContent = msg;
     }
 
-    // --- UI Interaction Logic ---
+    // --- UI 交互逻辑 ---
     /**
      * 处理搜索按钮点击事件
      */
@@ -649,7 +638,7 @@
             results.slice(0, 10).forEach(item => { // Limit to 10
                 const div = document.createElement('div');
                 div.className = 'result-item';
-                // Remove HTML tags from title
+                // 移除标题中的HTML标签
                 const title = item.title.replace(/<[^>]*>/g, '');
                 // 修正：番剧搜索结果通常没有 bvid，而是有 season_id 或 url
                 // 我们使用 season_id 作为唯一标识，或存储整个 item
@@ -1088,10 +1077,7 @@
                         this.activeDanmaku.push(dmObj);
                         addedCount++;
                     } else {
-                        // Drop strategy: If screen full, drop the danmaku
-                        // Or maybe queue it? For now, dropping is safer for performance.
-                        // Ideally we should have a reserve queue but let's keep it simple.
-                        // Log dropped count?
+                        
                     }
                 }
                 
@@ -1134,27 +1120,8 @@
                 }
 
                 // Remove if off screen
-                if (dm.x + dm.width < 0) {
-                    // Release track if this was the last danmaku on it
-                    // But wait, our track system stores "lastDm" reference.
-                    // If we remove this dm from active list, we don't necessarily need to clear the track array
-                    // because the track array holds a reference to check position.
-                    // Even if we remove it from active list, the object still exists in memory if referenced by this.tracks
-                    
-                    // However, to avoid memory leaks, we should probably clear the reference in this.tracks if it's there?
-                    // Actually, the track check logic: if (!lastDm) or if (lastDm.x + width < 0)...
-                    // If we remove it from active list, we can just let it be.
-                    // But if we seek, we clear tracks.
-                    
-                    // Optimization: If the track's last danmaku is THIS one, and it's off screen, 
-                    // we could technically clear it from tracks array to help GC, but it's not strictly necessary for logic
-                    // as the logic checks position.
-                    // Let's just remove from active list.
-                    
-                    this.activeDanmaku.splice(i, 1);
-                    
-                    // Optional: Clean up track reference if it's way off screen? 
-                    // Not critical for now.
+                if (dm.x + dm.width < 0) {                    
+                    this.activeDanmaku.splice(i, 1);                    
                 }
             }
 
@@ -1325,14 +1292,14 @@
                 const danmakuXml = await BiliApi.getDanmaku(cid);
                 danmakuList = DanmakuParser.parseXML(danmakuXml);
                 
-                // Save to storage
+                // 保存到缓存
                 DanmakuStorage.save(cid, danmakuList);
                 updateStatus(`下载成功并缓存: ${danmakuList.length} 条弹幕`);
             }
 
             console.log(`danmakuList length: ${danmakuList.length}`);
             
-            // Initialize Engine
+            // 初始化引擎
             if (!window.danmakuEngine) {
                 window.danmakuEngine = new DanmakuEngine();
             }
@@ -1345,11 +1312,11 @@
         }
     }
 
-    // Initialize
+    // 初始化
     window.addEventListener('load', () => {
         setTimeout(createUI, 1000); 
 
-        // Auto-detect video element if not found initially
+        // 自动检测视频元素，如果初始未找到
         const observer = new MutationObserver(() => {
             if (!window.danmakuEngine && document.querySelector('video')) {
                 // Video appeared, we can init engine lazily or just wait for user action
